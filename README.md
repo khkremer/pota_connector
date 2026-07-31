@@ -36,6 +36,27 @@ offering something that cannot work.
 > write to your log. Keep `bindAddr` at `127.0.0.1` unless the browser is genuinely on
 > another machine.
 
+## Running it automatically
+
+```bash
+./install-launchd.sh
+```
+
+Installs it as a login service: started when you log in, restarted whenever it exits for
+any reason, no terminal window involved. launchd will not respawn faster than every ten
+seconds, so a persistent failure throttles instead of spinning.
+
+It uses `/usr/bin/python3` — Apple's — rather than whichever `python3` happens to be first
+on your PATH, so the service does not break when Homebrew or MacPorts moves things. The
+connector needs only the standard library, so the system interpreter is enough.
+
+```
+log        ~/Library/Logs/pota-connector.log
+status     launchctl print gui/$(id -u)/net.khk.pota-connector | head -20
+restart    launchctl kickstart -k gui/$(id -u)/net.khk.pota-connector
+remove     ./install-launchd.sh --uninstall
+```
+
 ## Checking it works
 
 ```bash
