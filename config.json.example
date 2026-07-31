@@ -1,0 +1,13 @@
+{
+  "port": 8073,
+  "bindAddr": "127.0.0.1",
+
+  "rigctlPath": "/usr/local/bin/rigctl",
+  "radio": "2045",
+  "device": "/dev/cu.usbserial-XXXXXXXX",
+  "serialSpeed": "38400",
+
+  "loggerAddr": "127.0.0.1",
+  "loggerPort": 5555,
+  "logFileName": "./adif.log"
+}

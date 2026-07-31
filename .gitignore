@@ -1,0 +1,8 @@
+config.json
+adif.log
+*.log
+
+__pycache__/
+*.py[cod]
+
+.DS_Store
