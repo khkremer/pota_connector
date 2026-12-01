@@ -22,13 +22,34 @@ python3 pota_connector.py
 | `port` | HTTP port (default `8073`) |
 | `bindAddr` | `127.0.0.1` for this machine only; `0.0.0.0` to allow the whole network |
 | `rigctlPath` | Path to `rigctl`. Homebrew on Apple Silicon: `/opt/homebrew/bin/rigctl`; MacPorts: `/opt/local/bin/rigctl` |
-| `radio` | hamlib model number — `rigctl -l` lists them (`2045` is an Elecraft KX3) |
-| `device` | Serial port, or `host:port` for a running `rigctld` |
-| `serialSpeed` | Must match the radio's own setting |
+| `radios` | The radios it can tune — see below |
+| `serialSpeed` | Default serial speed; must match the radio's own setting |
 | `loggerAddr` / `loggerPort` | Where your logger listens for N1MM UDP |
 | `logFileName` | ADIF output path, or empty to write no file |
 
-Leave `radio` and `device` empty if you only want logging. The connector then reports
+Each entry in `radios` is one radio:
+
+| Key | Meaning |
+|---|---|
+| `id` | Short name a client sends to pick this radio, e.g. `kx3`. Don't change it once a client has saved it |
+| `name` | What a client shows, e.g. `Elecraft KX3` |
+| `model` | hamlib model number — `rigctl -l` lists them (`2045` is an Elecraft KX3, `1051` a Yaesu FTX-1); `2` for a running `rigctld` |
+| `device` | Serial port, or `host:port` for a running `rigctld` |
+| `serialSpeed`, `bandwidths` | Optional, overriding the top-level values for this radio |
+
+The first radio is the default, used when a client does not name one. A config from 1.0,
+with a single `radio` and `device` at the top level instead of `radios`, still works: it
+is one radio with the id `radio`.
+
+**Sharing a radio with other programs.** Only one process can have a serial port open.
+If a logger or a digital-mode program also controls the radio, run hamlib's `rigctld` for
+it and point everything, this connector included, at `localhost:<port>` with model `2`:
+
+```bash
+rigctld -m 2045 -r /dev/cu.usbserial-XXXXXXXX -s 38400 -T 127.0.0.1 -t 4532
+```
+
+Leave `radios` empty if you only want logging. The connector then reports
 itself as not offering rig control, and a client will hide the tuning control rather than
 offering something that cannot work.
 
