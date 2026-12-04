@@ -47,17 +47,27 @@ feature that depends on the connector.
 {
   "ok": true,
   "name": "pota-connector",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "api": 1,
   "capabilities": ["qso", "qsy"],
   "logger": "RUMlogNG via N1MM UDP",
-  "rig": "hamlib rigctl"
+  "rig": "hamlib rigctl",
+  "radios": [                                // since 1.1; the first is the default
+    { "id": "kx3",  "name": "Elecraft KX3" },
+    { "id": "ftx1", "name": "Yaesu FTX-1" }
+  ]
 }
 ```
 
 `capabilities` is the useful part: a client should hide the tuning control entirely when
 `qsy` is absent, rather than offering something that will fail. `logger` and `rig` are
 free text for display and diagnosis.
+
+`radios` lists the radios `qsy` can tune, in the connector's order, and is empty when
+`qsy` is absent. `id` is what a client sends back; `name` is for display. A client may
+keep the operator's choice by `id` across sessions, so a connector should not change ids
+it has already handed out. A connector predating `radios` has exactly one radio, and a
+client should treat a missing list that way.
 
 A client that receives 404 here is talking to a connector predating this API and should
 say so plainly — "your connector is too old" is actionable where a bare failure is not.
@@ -136,7 +146,8 @@ Tune the radio.
 {
   "frequencyHz": 14032400,   // REQUIRED
   "mode": "USB",             // REQUIRED, a RADIO mode: USB, LSB, CW, CWR, PKTUSB, DATA-U…
-  "bandwidthHz": 2500        // optional; omit to let the connector or rig decide
+  "bandwidthHz": 2500,       // optional; omit to let the connector or rig decide
+  "radio": "ftx1"            // optional, an id from /health's radios; omit for the default
 }
 ```
 
@@ -145,10 +156,10 @@ or that this rig wants `PKTUSB` for FT8, is the client's job — it is the only 
 knows the band and the operator's preferences. A connector passes the mode through.
 
 ```jsonc
-// 200
-{ "ok": true, "frequencyHz": 14032400, "mode": "USB" }
+// 200 — radio is the id of the one that was tuned
+{ "ok": true, "frequencyHz": 14032400, "mode": "USB", "radio": "ftx1" }
 
-// 400 — malformed request
+// 400 — malformed request, or a radio id this connector does not have
 { "ok": false, "error": "mode is required" }
 
 // 502 — the radio or its control program refused
@@ -159,6 +170,9 @@ A 502 **must carry the underlying error text**. `rigctl`'s own stderr names the 
 fault — no such device, port busy, unsupported mode — where any summary loses it.
 
 ## Notes for implementers
+
+**Which radio a contact was made on** is not a field of its own. A client that knows it
+sends ADIF `MY_RIG` in `fields`, like any other extra.
 
 **Duplicate detection** is the connector's job, since it is the thing that knows what it
 has already sent. Comparing callsign, date, time, mode and frequency over a short window

@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 NAME = "pota-connector"
 
 DEFAULTS = {
@@ -33,6 +33,12 @@ DEFAULTS = {
     # to the log. Loopback unless the browser is genuinely on another machine.
     "bindAddr": "127.0.0.1",
     "rigctlPath": "/usr/local/bin/rigctl",
+    # The radios this connector can tune, each
+    #   {"id": "kx3", "name": "Elecraft KX3", "model": "2045", "device": "/dev/cu.…"}
+    # with optional "serialSpeed" and "bandwidths" overriding the values below. A client
+    # names one by id; the first is the default. See radios_from_config().
+    "radios": [],
+    # A single radio, the way 1.0 configured it. Used only when "radios" is empty.
     "radio": "",            # hamlib model number; see `rigctl -l`
     "device": "",           # serial port, or host:port for a running rigctld
     "serialSpeed": "38400",
@@ -144,25 +150,34 @@ class Logger:
 
 
 class Radio:
-    """Drives the radio through hamlib's rigctl."""
+    """Drives one radio through hamlib's rigctl."""
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, entry):
         self.cfg = cfg
+        self.id = str(entry["id"])
+        self.name = str(entry.get("name") or self.id)
+        self.model = str(entry.get("model") or "")
+        self.device = str(entry.get("device") or "")
+        self.speed = str(entry.get("serialSpeed") or cfg["serialSpeed"])
+        self.bandwidths = {**cfg["bandwidths"], **(entry.get("bandwidths") or {})}
         # One command at a time: two rigctl processes collide on the serial port.
         self.lock = threading.Lock()
 
     @property
     def available(self):
-        return bool(self.cfg.get("radio") and self.cfg.get("device"))
+        return bool(self.model and self.device)
+
+    def describe(self):
+        return f"{self.id} ({self.name}): model {self.model} on {self.device}"
 
     def tune(self, hz, mode, bandwidth=None):
         if bandwidth is None:
-            bandwidth = self.cfg["bandwidths"].get(mode.upper(), 0)
+            bandwidth = self.bandwidths.get(mode.upper(), 0)
         args = [
             self.cfg["rigctlPath"],
-            "-m", str(self.cfg["radio"]),
-            "-r", str(self.cfg["device"]),
-            "-s", str(self.cfg["serialSpeed"]),
+            "-m", self.model,
+            "-r", self.device,
+            "-s", self.speed,
             # Frequency and mode in one invocation. Two calls race on the port, and the
             # mode must be set with the frequency because some rigs carry an offset.
             "F", str(int(round(float(hz)))),
@@ -174,11 +189,38 @@ class Radio:
             except FileNotFoundError:
                 raise RuntimeError(f"rigctl not found at {self.cfg['rigctlPath']}")
             except subprocess.TimeoutExpired:
-                raise RuntimeError("rigctl did not respond within 15 seconds")
+                raise RuntimeError(f"{self.name}: rigctl did not respond within 15 seconds")
         if proc.returncode != 0:
             # rigctl's own stderr names the actual fault - no such device, port busy,
-            # unsupported mode - where any summary of ours would lose it.
-            raise RuntimeError((proc.stderr or proc.stdout or "rigctl failed").strip())
+            # unsupported mode - where any summary of ours would lose it. The radio's name
+            # goes in front, since with two of them "port busy" alone does not say which.
+            raise RuntimeError(f"{self.name}: " + (proc.stderr or proc.stdout or "rigctl failed").strip())
+
+
+def radios_from_config(cfg):
+    """
+    The configured radios that can actually be driven, in order; the first is the default.
+
+    A 1.0 config has a single "radio"/"device" pair and no "radios" list. It keeps working
+    as one radio with the id "radio", so upgrading the connector needs no config change.
+    """
+    entries = cfg.get("radios") or []
+    if not entries and cfg.get("radio") and cfg.get("device"):
+        entries = [{"id": "radio", "name": cfg.get("radioName") or "Radio",
+                    "model": cfg["radio"], "device": cfg["device"]}]
+    radios, seen = [], set()
+    for i, entry in enumerate(entries):
+        if not entry.get("id"):
+            raise ValueError(f"radios[{i}] has no id")
+        if str(entry["id"]) in seen:
+            raise ValueError(f"radio id {entry['id']!r} is used twice")
+        seen.add(str(entry["id"]))
+        radio = Radio(cfg, entry)
+        if radio.available:
+            radios.append(radio)
+        else:
+            print(f"  radio {radio.id}: no model or device; skipped")
+    return radios
 
 
 # --- request handling ---------------------------------------------------------
@@ -187,7 +229,15 @@ class Handler(BaseHTTPRequestHandler):
     server_version = f"{NAME}/{VERSION}"
     cfg = None
     logger = None
-    radio = None
+    radios = []
+
+    def _radio(self, rid):
+        """The radio a request names, or the default. None if the id is unknown."""
+        if not self.radios:
+            return None
+        if rid in (None, ""):
+            return self.radios[0]
+        return next((r for r in self.radios if r.id == str(rid)), None)
 
     # -- plumbing --
 
@@ -255,10 +305,11 @@ class Handler(BaseHTTPRequestHandler):
     # -- v1 --
 
     def _health(self):
-        caps = ["qso"] + (["qsy"] if self.radio.available else [])
+        caps = ["qso"] + (["qsy"] if self.radios else [])
         self._ok(name=NAME, version=VERSION, api=1, capabilities=caps,
                  logger=f"UDP {self.cfg['loggerAddr']}:{self.cfg['loggerPort']} (N1MM format)",
-                 rig="hamlib rigctl" if self.radio.available else "not configured")
+                 rig="hamlib rigctl" if self.radios else "not configured",
+                 radios=[{"id": r.id, "name": r.name} for r in self.radios])
 
     def _qso(self):
         body = self._body()
@@ -323,10 +374,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._fail(400, "frequencyHz is required")
         if not mode:
             return self._fail(400, "mode is required")
-        if not self.radio.available:
+        if not self.radios:
             return self._fail(400, "no radio is configured on this connector")
-        self.radio.tune(hz, mode, body.get("bandwidthHz"))
-        self._ok(frequencyHz=hz, mode=mode.upper())
+        radio = self._radio(body.get("radio"))
+        if radio is None:
+            known = ", ".join(r.id for r in self.radios)
+            return self._fail(400, f"no radio {body.get('radio')!r} on this connector; it has {known}")
+        radio.tune(hz, mode, body.get("bandwidthHz"))
+        self._ok(frequencyHz=hz, mode=mode.upper(), radio=radio.id)
 
     # -- legacy, for POTAPlus --
 
@@ -362,8 +417,11 @@ class Handler(BaseHTTPRequestHandler):
             hz, mode = 0, ""
         if not hz or not mode:
             return self._send(400, b"Invalid or missing freq/mode", "text/plain; charset=utf-8")
+        radio = self._radio(q.get("radio"))
+        if radio is None:
+            return self._send(400, b"No such radio, or none configured", "text/plain; charset=utf-8")
         try:
-            self.radio.tune(hz, mode)
+            radio.tune(hz, mode)
         except Exception as err:                       # noqa: BLE001
             return self._send(500, f"rigctl failed: {err}".encode(), "text/plain; charset=utf-8")
         self._send(200, b"OK", "text/plain; charset=utf-8")
@@ -373,13 +431,19 @@ def main():
     cfg = load_config(sys.argv[1] if len(sys.argv) > 1 else "config.json")
     Handler.cfg = cfg
     Handler.logger = Logger(cfg)
-    Handler.radio = Radio(cfg)
+    try:
+        Handler.radios = radios_from_config(cfg)
+    except ValueError as err:
+        sys.exit(f"config: {err}")
 
     addr, port = cfg["bindAddr"], int(cfg["port"])
     print(f"{NAME} {VERSION}")
     print(f"  listening on http://{addr}:{port}")
     print(f"  logger  UDP {cfg['loggerAddr']}:{cfg['loggerPort']}, file {cfg['logFileName']}")
-    print(f"  radio   {'model ' + str(cfg['radio']) + ' on ' + str(cfg['device']) if Handler.radio.available else 'not configured — /api/v1/qsy will refuse'}")
+    for i, radio in enumerate(Handler.radios):
+        print(f"  radio   {radio.describe()}{'  [default]' if i == 0 else ''}")
+    if not Handler.radios:
+        print("  radio   not configured — /api/v1/qsy will refuse")
     if addr not in ("127.0.0.1", "localhost", "::1"):
         print("  WARNING: reachable beyond this machine, and there is no authentication")
 
