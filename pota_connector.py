@@ -45,9 +45,16 @@ DEFAULTS = {
     "loggerAddr": "127.0.0.1",
     "loggerPort": 5555,
     "logFileName": "./adif.log",
-    # Passbands rigctl is asked for, by radio mode. 0 means "whatever the rig defaults to".
+    # Passbands rigctl is asked for, by radio mode. A mode not listed leaves the radio's
+    # current filter alone (hamlib's RIG_PASSBAND_NOCHANGE, -1). 0 is not "leave it": it is
+    # hamlib's "normal" passband for the mode, which is the first filter the backend lists
+    # and can be surprising - 500 Hz for PKTUSB on the FTX-1.
     "bandwidths": {"CW": 300, "CWR": 300, "USB": 2500, "LSB": 2500},
 }
+
+
+# hamlib's RIG_PASSBAND_NOCHANGE: set the mode, keep whatever filter the radio has.
+PASSBAND_NOCHANGE = -1
 
 
 def load_config(path):
@@ -172,7 +179,7 @@ class Radio:
 
     def tune(self, hz, mode, bandwidth=None):
         if bandwidth is None:
-            bandwidth = self.bandwidths.get(mode.upper(), 0)
+            bandwidth = self.bandwidths.get(mode.upper(), PASSBAND_NOCHANGE)
         args = [
             self.cfg["rigctlPath"],
             "-m", self.model,
