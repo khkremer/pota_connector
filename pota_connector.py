@@ -504,6 +504,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    # Line by line, also when stdout is a file, as under launchd: otherwise the log lags
+    # by a buffer's worth, and a refused request does not show up when it happens.
+    sys.stdout.reconfigure(line_buffering=True)
     cfg = load_config(sys.argv[1] if len(sys.argv) > 1 else "config.json")
     Handler.cfg = cfg
     Handler.logger = Logger(cfg)
