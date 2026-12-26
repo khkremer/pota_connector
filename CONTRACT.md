@@ -146,7 +146,8 @@ Tune the radio.
 {
   "frequencyHz": 14032400,   // REQUIRED
   "mode": "USB",             // REQUIRED, a RADIO mode: USB, LSB, CW, CWR, PKTUSB, DATA-U…
-  "bandwidthHz": 2500,       // optional; omit to let the connector or rig decide
+  "bandwidthHz": 2500,       // optional; omit to use the connector's setting for the mode,
+                             // or keep the radio's current filter if it has none
   "radio": "ftx1"            // optional, an id from /health's radios; omit for the default
 }
 ```

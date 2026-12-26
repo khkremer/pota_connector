@@ -37,6 +37,12 @@ Each entry in `radios` is one radio:
 | `device` | Serial port, or `host:port` for a running `rigctld` |
 | `serialSpeed`, `bandwidths` | Optional, overriding the top-level values for this radio |
 
+`bandwidths` maps a radio mode to the passband, in Hz, the radio is set to when it is
+tuned to that mode. A mode that is not listed keeps whatever filter the radio already has
+for it — for example `PKTUSB` for FT8, unless you add it. `0` asks hamlib for its
+"normal" passband, which is not always what you would expect (500 Hz for `PKTUSB` on an
+FTX-1).
+
 The first radio is the default, used when a client does not name one. A config from 1.0,
 with a single `radio` and `device` at the top level instead of `radios`, still works: it
 is one radio with the id `radio`.
