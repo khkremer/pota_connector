@@ -26,6 +26,7 @@ python3 pota_connector.py
 | `serialSpeed` | Default serial speed; must match the radio's own setting |
 | `loggerAddr` / `loggerPort` | Where your logger listens for N1MM UDP |
 | `logFileName` | ADIF output path, or empty to write no file |
+| `allowedOrigins` | Web origins allowed to call it, e.g. `["https://pota.app"]`; normally empty — see below |
 
 Each entry in `radios` is one radio:
 
@@ -62,6 +63,14 @@ offering something that cannot work.
 > **There is no authentication.** Anything that can reach this can retune your radio and
 > write to your log. Keep `bindAddr` at `127.0.0.1` unless the browser is genuinely on
 > another machine.
+
+**Web pages are refused.** `127.0.0.1` keeps other machines out, but not the web pages
+open in your own browser, and any of them could otherwise send a request to the
+connector. So it serves only browser extensions and programs outside a browser (`curl`,
+scripts), and answers any request a web page makes with `403`. The connector's log shows
+each one it refuses. If a client of yours really does run inside a web page (an
+extension's content script does), list that page's origin in `allowedOrigins`. Every
+page from that origin can then reach the connector, so only allow a site you trust.
 
 ## Running it automatically
 

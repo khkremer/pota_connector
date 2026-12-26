@@ -28,15 +28,34 @@ bind to `127.0.0.1` unless the browser is genuinely on another machine.
 
 All requests and responses are `application/json; charset=utf-8`.
 
-Connectors **must** send permissive CORS headers, and **must** answer `OPTIONS` for
-preflight. A browser extension calling from its service worker does not need them, but a
-content script does, and the cost of getting this wrong is an opaque failure.
+**Connectors must refuse requests from web pages.** Binding to `127.0.0.1` keeps other
+machines out, but not the pages open in the operator's own browser, and any of those can
+send a request to localhost — a plain `<img src>` is enough. With no authentication, an
+open connector lets any page retune the radio or write to the log. So a connector:
+
+- **serves** a request whose `Origin` is a browser extension's (`chrome-extension://…`,
+  `moz-extension://…`, `safari-web-extension://…`), and a request with no `Origin`, no
+  `Sec-Fetch-Site` other than `none`, and no `http(s)` `Referer`: that is a program
+  outside a browser, such as `curl` or a script;
+- **refuses with 403** a request that carries any other `Origin` (including `null`), a
+  `Sec-Fetch-Site` of `cross-site`, `same-site` or `same-origin`, or an `http(s)`
+  `Referer`, before acting on it — unless the operator has explicitly allowed that web
+  origin.
+
+A connector **must** answer `OPTIONS` for preflight. It sends CORS headers only to a
+caller it serves, naming that caller's origin and never `*`:
 
 ```
-Access-Control-Allow-Origin: *
+Access-Control-Allow-Origin: chrome-extension://<id>
 Access-Control-Allow-Headers: Content-Type
 Access-Control-Allow-Methods: GET, POST, OPTIONS
+Vary: Origin
 ```
+
+**Clients should call from an extension's service worker** (or background page), with
+host permission for the connector's address. Such a request needs no CORS headers at all.
+A content script's request carries the web page's origin, and is refused unless the
+operator allows that origin.
 
 ## `GET /api/v1/health`
 
