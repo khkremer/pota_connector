@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 NAME = "pota-connector"
 
 DEFAULTS = {
@@ -45,6 +45,10 @@ DEFAULTS = {
     "loggerAddr": "127.0.0.1",
     "loggerPort": 5555,
     "logFileName": "./adif.log",
+    # Web origins (e.g. "https://pota.app") allowed to call the connector, for a client
+    # that runs inside a web page rather than in an extension's service worker. Browser
+    # extensions are always allowed; every other web page is refused. See web_request_refused().
+    "allowedOrigins": [],
     # Passbands rigctl is asked for, by radio mode. A mode not listed leaves the radio's
     # current filter alone (hamlib's RIG_PASSBAND_NOCHANGE, -1). 0 is not "leave it": it is
     # hamlib's "normal" passband for the mode, which is the first filter the backend lists
@@ -230,6 +234,46 @@ def radios_from_config(cfg):
     return radios
 
 
+# --- who may call --------------------------------------------------------------
+
+# Origins that belong to a browser extension, not to a web page. A browser puts one of
+# these in the Origin header of a request an extension makes; no web page can.
+EXTENSION_SCHEMES = ("chrome-extension://", "moz-extension://", "safari-web-extension://")
+
+
+def web_request_refused(headers, allowed_origins):
+    """
+    Why a request must be refused because a web page sent it, or None to serve it.
+
+    The connector has no authentication, and binding to 127.0.0.1 keeps out other
+    machines but not the pages open in this machine's own browser: any of them can send
+    a request to localhost, even a plain <img src> that needs no script at all. Left
+    open, any page could retune the radio or put contacts in the log. So a request from
+    a web page is refused unless its origin is listed in allowedOrigins.
+
+    What is served: a browser extension (its Origin is chrome-extension:// or the like),
+    and programs outside a browser - curl, scripts, a logger - which send none of the
+    headers below. A browser marks every request a page makes, with Origin (a script's
+    request, any POST), with Sec-Fetch-Site (all requests, in every current browser) or
+    at least with a Referer, and any of these is enough to tell.
+    """
+    origin = headers.get("Origin")
+    if origin:
+        if origin.startswith(EXTENSION_SCHEMES) or origin in allowed_origins:
+            return None
+        return f"requests from web pages are refused (Origin: {origin})"
+    # No Origin: a page's plain GET (an image, a link), or not a browser at all.
+    # "none" is what a browser sends for a request no page initiated, such as one an
+    # extension makes or a URL typed into the address bar.
+    site = headers.get("Sec-Fetch-Site")
+    if site and site != "none":
+        return f"requests from web pages are refused (Sec-Fetch-Site: {site})"
+    referer = headers.get("Referer") or ""
+    if referer.startswith(("http://", "https://")):
+        return "requests from web pages are refused (sent with a Referer)"
+    return None
+
+
 # --- request handling ---------------------------------------------------------
 
 class Handler(BaseHTTPRequestHandler):
@@ -237,6 +281,7 @@ class Handler(BaseHTTPRequestHandler):
     cfg = None
     logger = None
     radios = []
+    allowed_origins = ()
 
     def _radio(self, rid):
         """The radio a request names, or the default. None if the id is unknown."""
@@ -253,11 +298,20 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        # A service worker does not need these; a content script does, and getting it
-        # wrong produces an opaque failure.
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        # CORS headers name the caller's own origin, and only an origin that is allowed
+        # to call at all; never "*", which would let any web page read the answers. An
+        # extension's service worker with host permission does not need them; a content
+        # script, or an extension without that permission, does.
+        origin = self.headers.get("Origin")
+        if origin and web_request_refused(self.headers, self.allowed_origins) is None:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Vary", "Origin")
+            if self.headers.get("Access-Control-Request-Private-Network"):
+                # Chrome's Private Network Access asks this before a public page may
+                # reach localhost; only an allowed origin gets here.
+                self.send_header("Access-Control-Allow-Private-Network", "true")
         self.end_headers()
         self.wfile.write(body)
 
@@ -276,12 +330,25 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         print(f"  {self.address_string()} {fmt % args}")
 
+    def _refused(self):
+        """Refuse a request a web page sent, before anything acts on it. True if refused."""
+        why = web_request_refused(self.headers, self.allowed_origins)
+        if why is None:
+            return False
+        print(f"  refused {self.command} {urlparse(self.path).path}: {why}")
+        self._fail(403, why + "; add the origin to allowedOrigins in config.json to allow it")
+        return True
+
     def do_OPTIONS(self):
+        if self._refused():
+            return
         self._send(204, b"")
 
     # -- routing --
 
     def do_GET(self):
+        if self._refused():
+            return
         path = urlparse(self.path).path.rstrip("/") or "/"
         if path == "/api/v1/health":
             return self._health()
@@ -297,6 +364,8 @@ class Handler(BaseHTTPRequestHandler):
         self._fail(404, f"no such route: {path}")
 
     def do_POST(self):
+        if self._refused():
+            return
         path = urlparse(self.path).path.rstrip("/")
         try:
             if path == "/api/v1/qso":
@@ -306,6 +375,9 @@ class Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             return self._fail(400, "body is not valid JSON")
         except Exception as err:                      # noqa: BLE001 - reported, not swallowed
+            # Into the log too: the client shows the reason, but only the log says which
+            # request it was after the fact.
+            print(f"  failed POST {path}: {err}")
             return self._fail(502, str(err))
         self._fail(404, f"no such route: {path}")
 
@@ -435,9 +507,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    # Line by line, also when stdout is a file, as under launchd: otherwise the log lags
+    # by a buffer's worth, and a refused request does not show up when it happens.
+    sys.stdout.reconfigure(line_buffering=True)
     cfg = load_config(sys.argv[1] if len(sys.argv) > 1 else "config.json")
     Handler.cfg = cfg
     Handler.logger = Logger(cfg)
+    Handler.allowed_origins = tuple(o.rstrip("/") for o in cfg.get("allowedOrigins") or [])
     try:
         Handler.radios = radios_from_config(cfg)
     except ValueError as err:
@@ -451,6 +527,9 @@ def main():
         print(f"  radio   {radio.describe()}{'  [default]' if i == 0 else ''}")
     if not Handler.radios:
         print("  radio   not configured — /api/v1/qsy will refuse")
+    print("  callers browser extensions and local programs"
+          + (", and " + ", ".join(Handler.allowed_origins) if Handler.allowed_origins else "")
+          + "; other web pages are refused")
     if addr not in ("127.0.0.1", "localhost", "::1"):
         print("  WARNING: reachable beyond this machine, and there is no authentication")
 
