@@ -7,7 +7,7 @@ Contacts go out over UDP in the N1MM format, which [RUMlogNG](https://www.dl2rum
 and several other loggers read, and are also appended to an ADIF file you can import
 directly. The radio is driven through [hamlib](https://hamlib.github.io/)'s `rigctl`.
 
-Its client is **POTA Hunter Helper**, a browser extension for the
+Its client is [**POTA Hunter Helper**](https://github.com/khkremer/pota_hunter_helper), a browser extension for the
 [POTA](https://pota.app) spotting page: its LOG button sends the contact here, and its
 QSY links tune the radio. Any client that speaks [the API](CONTRACT.md) works, and the
 older POTAPlus extension can too (see [Older clients](#older-clients)).
