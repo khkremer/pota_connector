@@ -375,6 +375,9 @@ class Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             return self._fail(400, "body is not valid JSON")
         except Exception as err:                      # noqa: BLE001 - reported, not swallowed
+            # Into the log too: the client shows the reason, but only the log says which
+            # request it was after the fact.
+            print(f"  failed POST {path}: {err}")
             return self._fail(502, str(err))
         self._fail(404, f"no such route: {path}")
 
