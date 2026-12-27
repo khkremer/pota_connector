@@ -7,8 +7,29 @@ Contacts go out over UDP in the N1MM format, which [RUMlogNG](https://www.dl2rum
 and several other loggers read, and are also appended to an ADIF file you can import
 directly. The radio is driven through [hamlib](https://hamlib.github.io/)'s `rigctl`.
 
+Its client is **POTA Hunter Helper**, a browser extension for the
+[POTA](https://pota.app) spotting page: its LOG button sends the contact here, and its
+QSY links tune the radio. Any client that speaks [the API](CONTRACT.md) works, and the
+older POTAPlus extension can too (see [Older clients](#older-clients)).
+
 **Standard library only.** No install step, no dependency tree — anywhere Python 3 is
 already present, which on macOS and Linux is everywhere.
+
+## Requirements
+
+- **Python 3.9 or later.** macOS ships it as `/usr/bin/python3` (it may ask to install the
+  Command Line Tools the first time); most Linux distributions include it.
+- **hamlib**, for rig control: it provides `rigctl`, and `rigctld` if you share the
+  radio with other programs. Not needed if you only log.
+  - macOS with Homebrew: `brew install hamlib` (installs to `/opt/homebrew/bin` on Apple
+    Silicon, `/usr/local/bin` on Intel)
+  - macOS with MacPorts: `sudo port install hamlib` (installs to `/opt/local/bin`)
+  - Debian, Ubuntu, Raspberry Pi OS: `sudo apt install libhamlib-utils`
+- **A logging program that takes contacts over UDP**, for logging. The connector sends
+  each contact as an ADIF record in N1MM Logger+'s UDP wrapper
+  (`<command:3>Log<parameters:N> …`), which [RUMlogNG](https://www.dl2rum.de/rumsoft/RUMLog.html)
+  reads. Turn on your logger's UDP input and point `loggerAddr`/`loggerPort` at it. If
+  your logger has no such input, set `logFileName` and import the ADIF file instead.
 
 ## Setup
 
@@ -74,6 +95,8 @@ page from that origin can then reach the connector, so only allow a site you tru
 
 ## Running it automatically
 
+### macOS
+
 ```bash
 ./install-launchd.sh
 ```
@@ -93,6 +116,36 @@ restart    launchctl kickstart -k gui/$(id -u)/net.khk.pota-connector
 remove     ./install-launchd.sh --uninstall
 ```
 
+### Linux
+
+There is no installer for Linux. Run `python3 pota_connector.py config.json` by hand, or
+as a systemd user service. This unit is a starting point, not something the connector
+ships or has been tested with. Change the paths to where you put the connector:
+
+```ini
+# ~/.config/systemd/user/pota-connector.service
+[Unit]
+Description=POTA connector
+
+[Service]
+WorkingDirectory=%h/pota-connector
+ExecStart=/usr/bin/python3 %h/pota-connector/pota_connector.py %h/pota-connector/config.json
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now pota-connector
+journalctl --user -u pota-connector -f      # the log
+```
+
+On Linux the serial port is usually `/dev/ttyUSB0` or `/dev/ttyACM0`, and your user must
+be in the `dialout` group to open it.
+
 ## Checking it works
 
 ```bash
@@ -111,7 +164,12 @@ that several operators at one site need no change of shape.
 ### Older clients
 
 The POTAPlus-shaped routes — `/log4om/log`, `/log4om/ping`, `/omnirig/qsy` — are served
-alongside, so an existing POTAPlus installation keeps working against this connector.
+alongside, so an existing POTAPlus installation can keep using this connector.
+
+If POTAPlus makes its requests from the POTA page itself, rather than from its
+extension background, the connector refuses them as it does any web page's. They show up
+as `refused` in the log. Then add the page's origin, `"allowedOrigins": ["https://pota.app"]`,
+and keep in mind that this lets every page on pota.app reach the connector.
 
 That is where compatibility belongs: in the connector, which several clients talk to,
 rather than in each client.
